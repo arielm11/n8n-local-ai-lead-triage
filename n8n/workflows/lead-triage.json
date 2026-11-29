@@ -1,0 +1,442 @@
+{
+  "name": "Lead Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Contact Demo Tech Store",
+        "formDescription": "Send us a message and our team will get back to you.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Name",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Email",
+              "fieldType": "email",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Company"
+            },
+            {
+              "fieldLabel": "Message",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {
+          "path": "contact",
+          "respondWithOptions": {
+            "values": {
+              "formSubmittedText": "Thanks! We received your message and will reply shortly."
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        48
+      ],
+      "id": "7f0b8b43-f824-4e37-a67a-45c3f6f1fdd7",
+      "name": "Contact Form",
+      "webhookId": "30b9921b-aa1b-443a-a6db-425e55c58fce"
+    },
+    {
+      "parameters": {
+        "model": "=qwen2.5:7b",
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        304,
+        288
+      ],
+      "id": "e2c9ec8c-8a9a-43cb-ab65-f38f3829fe25",
+      "name": "Ollama Chat Model",
+      "credentials": {
+        "ollamaApi": {
+          "id": "de4sGeFhFsusJOd9",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "text": "=From: {{ $json.Name }} <{{ $json.Email }}>\nCompany: {{ $json.Company || 'Not provided' }}\n\nMessage:\n{{ $json.Message }}",
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"language\": {\n      \"type\": \"string\",\n      \"description\": \"Language of the customer's message, written in English, for example Portuguese or English\"\n    },\n    \"category\": {\n      \"type\": \"string\",\n      \"enum\": [\"Sales\", \"Support\", \"Billing\", \"Partnership\", \"Spam\"]\n    },\n    \"moneyAtRisk\": {\n      \"type\": \"boolean\",\n      \"description\": \"True only if the customer lost money or a payment failed, such as a duplicate charge\"\n    },\n    \"fullyBlocked\": {\n      \"type\": \"boolean\",\n      \"description\": \"True only if the customer cannot use the product or service at all\"\n    },\n    \"angryOrCancelling\": {\n      \"type\": \"boolean\",\n      \"description\": \"True only if the customer is clearly angry or threatens to cancel\"\n    },\n    \"largeSalesOpportunity\": {\n      \"type\": \"boolean\",\n      \"description\": \"True only for a sales request of 10 or more units, for more than one location, or with a deadline\"\n    },\n    \"summary\": {\n      \"type\": \"string\",\n      \"description\": \"One neutral sentence in English, at most 15 words\"\n    }\n  },\n  \"required\": [\"language\", \"category\", \"moneyAtRisk\", \"fullyBlocked\", \"angryOrCancelling\", \"largeSalesOpportunity\", \"summary\"]\n}",
+        "options": {
+          "systemPromptTemplate": "You triage inbound messages for Demo Tech Store, a small company that sells computer accessories and IT services.\n\nStep 1. Identify the language of the customer's message.\n\nStep 2. Classify the message into exactly one category:\n- Sales: wants to buy, asks for prices, quotes, availability or a demo.\n- Support: problem with a product, order, delivery or service.\n- Billing: invoices, payments, refunds or duplicate charges.\n- Partnership: wants to resell, integrate, collaborate or partner.\n- Spam: unsolicited marketing, SEO or link offers, phishing, or anything unrelated to the business.\n\nStep 3. Answer each yes or no question with true or false. Answer true only when the message clearly says so.\n- moneyAtRisk: the customer lost money or a payment failed, such as a duplicate charge.\n- fullyBlocked: the customer cannot use the product or service at all. A product that still works but has a defect, such as lighting, noise or a cosmetic issue, is NOT fully blocked.\n- angryOrCancelling: the customer is clearly angry or threatens to cancel.\n- largeSalesOpportunity: a sales request for 10 or more units, for more than one location, or with a deadline.\n\nStep 4. Write the summary in English, in one neutral sentence of at most 15 words. Do not use words like urgent or critical.\n\nReturn only the raw JSON object, without markdown code fences or any other text."
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.informationExtractor",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        48
+      ],
+      "id": "ab7707e4-c956-4d33-9418-46a644279d93",
+      "name": "Classify Message",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const form = $('Contact Form').item.json;\nconst ai = $json.output ?? $json;\n\nconst categories = ['Sales', 'Support', 'Billing', 'Partnership', 'Spam'];\nconst category = categories.includes(ai.category) ? ai.category : 'Needs Review';\nconst language = String(ai.language ?? '').trim() || 'English';\n\nconst urgencySignals = [\n  { key: 'moneyAtRisk', label: 'Money lost or at risk' },\n  { key: 'fullyBlocked', label: 'Customer fully blocked' },\n  { key: 'angryOrCancelling', label: 'Angry customer or cancellation risk' },\n  { key: 'largeSalesOpportunity', label: 'Large sales opportunity' }\n];\n\nconst urgencyReasons = urgencySignals\n  .filter(signal => ai[signal.key] === true)\n  .map(signal => signal.label);\n\nconst urgency = urgencyReasons.length > 0\n  ? 'High'\n  : ['Partnership', 'Spam'].includes(category) ? 'Low' : 'Medium';\n\nconst priorityByUrgency = { High: 2, Medium: 3, Low: 4 };\n\nconst name = String(form.Name ?? '').trim();\nconst message = String(form.Message ?? '').trim();\n\nreturn {\n  json: {\n    name,\n    firstName: name.split(/\\s+/)[0] || name,\n    email: form.Email,\n    company: String(form.Company ?? '').trim() || 'Not provided',\n    message,\n    language,\n    category,\n    urgency,\n    urgencyReasons,\n    priority: priorityByUrgency[urgency],\n    summary: String(ai.summary ?? '').trim() || message.slice(0, 80),\n    isSpam: category === 'Spam',\n    isUrgent: urgency === 'High'\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        48
+      ],
+      "id": "716ed857-60ae-4cbd-a68a-2b691acc29e2",
+      "name": "Normalize Result"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "60369704-8bc4-4591-a75f-9f098e949d21",
+              "leftValue": "={{ $json.isSpam }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        800,
+        48
+      ],
+      "id": "8904d690-f94c-4af0-86d3-421525c35333",
+      "name": "Is Spam?"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1088,
+        -96
+      ],
+      "id": "2e4d902d-2412-4415-981a-6c529018cb36",
+      "name": "Discard Spam"
+    },
+    {
+      "parameters": {
+        "team": "1600360000007162",
+        "space": "1600360000038328",
+        "folderless": true,
+        "list": "1600360000048860",
+        "name": "={{ $json.taskName }}",
+        "additionalFields": {
+          "content": "={{ $json.taskDescription }}",
+          "markdownContent": "=true",
+          "priority": "={{ $json.priority }}"
+        }
+      },
+      "type": "n8n-nodes-base.clickUp",
+      "typeVersion": 1.1,
+      "position": [
+        1600,
+        208
+      ],
+      "id": "edd69bf0-ff73-460c-8f1b-9f1c7f7485fa",
+      "name": "Create a task",
+      "credentials": {
+        "clickUpApi": {
+          "id": "073nnTRzutPIQTzK",
+          "name": "ClickUp account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "426f0c71-106b-4022-94ef-2f746e56ca23",
+              "leftValue": "={{ $('Normalize Result').item.json.isUrgent }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1824,
+        208
+      ],
+      "id": "75080a07-932a-493f-bd49-b43c4474e9bb",
+      "name": "Is Urgent?"
+    },
+    {
+      "parameters": {
+        "fromEmail": "inbox@demo.local",
+        "toEmail": "team@demo.local",
+        "subject": "=Urgent {{ $('Normalize Result').item.json.category }}: {{ $('Normalize Result').item.json.summary }}",
+        "emailFormat": "text",
+        "text": "=A high-urgency message needs attention.\n\nFrom: {{ $('Normalize Result').item.json.name }} ({{ $('Normalize Result').item.json.email }})\nSummary: {{ $('Normalize Result').item.json.summary }}\nWhy: {{ $('Normalize Result').item.json.urgencyReasons.join(', ') }}\n\nOpen the task: {{ $json.url }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2048,
+        112
+      ],
+      "id": "6fcd9198-76e7-40c5-8b30-724902146a05",
+      "name": "Alert Team",
+      "webhookId": "4ae19ab2-ad99-454a-8665-d3b7a445034b",
+      "credentials": {
+        "smtp": {
+          "id": "EwPyntM5hJTSwJKL",
+          "name": "SMTP account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2048,
+        304
+      ],
+      "id": "3fa23779-3e1a-4d69-b9fc-87b0a215bfe5",
+      "name": "Discard"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Write a reply to a customer message for Demo Tech Store, a small company that sells computer accessories and IT services.\n\nThe entire reply MUST be written in {{ $json.language }}.\n\nRules:\n- Address the customer by first name: {{ $json.firstName }}.\n- Write 3 to 5 complete sentences: acknowledge the request, explain what the team will do next and set expectations.\n- Never promise refunds, replacements, technician visits, discounts, prices or deadlines. Say the team will review the case and confirm the next steps.\n- Do not use placeholders in brackets.\n- Sign as \"Demo Tech Store team\".\n- Return only the reply text, with no introduction, notes or quotes around it.\n\nCustomer message:\n\"\"\"\n{{ $json.message }}\n\"\"\"",
+        "messages": {
+          "messageValues": []
+        },
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1024,
+        208
+      ],
+      "id": "671f4b8e-dcdc-49ea-a9db-c0f3d403bbd1",
+      "name": "Draft Reply",
+      "retryOnFail": true
+    },
+    {
+      "parameters": {
+        "model": "qwen2.5:7b",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOllama",
+      "typeVersion": 1,
+      "position": [
+        1104,
+        432
+      ],
+      "id": "f32a27a2-d1de-4488-9ab6-39196fc523e0",
+      "name": "Ollama Chat Model1",
+      "credentials": {
+        "ollamaApi": {
+          "id": "de4sGeFhFsusJOd9",
+          "name": "Ollama account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const data = $('Normalize Result').item.json;\nconst suggestedReply = String($json.text ?? '').trim();\n\nconst quotedMessage = data.message\n  .split('\\n')\n  .map(line => `> ${line}`)\n  .join('\\n');\n\nconst urgencyText = data.urgencyReasons.length > 0\n  ? `${data.urgency} (${data.urgencyReasons.join(', ')})`\n  : data.urgency;\n\nconst taskDescription = [\n  `**From:** ${data.name} (${data.email})`,\n  `**Company:** ${data.company}`,\n  `**Category:** ${data.category}`,\n  `**Urgency:** ${urgencyText}`,\n  `**Language:** ${data.language}`,\n  '',\n  '### Original message',\n  quotedMessage,\n  '',\n  '### Suggested reply',\n  '_AI draft. Review before sending._',\n  '',\n  suggestedReply || '_No reply suggested._'\n].join('\\n');\n\nreturn {\n  json: {\n    ...data,\n    suggestedReply,\n    taskName: `[${data.category}] ${data.summary}`.slice(0, 200),\n    taskDescription\n  }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1376,
+        208
+      ],
+      "id": "46aa00f6-a782-4c7f-91f4-0faf1f783310",
+      "name": "Build Task"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Contact Form": {
+      "main": [
+        [
+          {
+            "node": "Classify Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Classify Message",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Message": {
+      "main": [
+        [
+          {
+            "node": "Normalize Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Result": {
+      "main": [
+        [
+          {
+            "node": "Is Spam?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Spam?": {
+      "main": [
+        [
+          {
+            "node": "Discard Spam",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create a task": {
+      "main": [
+        [
+          {
+            "node": "Is Urgent?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Urgent?": {
+      "main": [
+        [
+          {
+            "node": "Alert Team",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Discard",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Build Task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Draft Reply",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Task": {
+      "main": [
+        [
+          {
+            "node": "Create a task",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "b3cc3167-6217-4c23-9627-03051dcb2419",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "be0d1551596c9206183aabe43b464e249a069a8c24d146e172669315786fe8b1"
+  },
+  "nodeGroups": [],
+  "id": "IqZ9FD6Wic4X1rex",
+  "tags": []
+}
